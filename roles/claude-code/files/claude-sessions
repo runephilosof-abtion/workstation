@@ -117,9 +117,9 @@ def registered_sessions():
 def resuming_sessions(known_pids):
     """`claude --resume <id>` processes that are not in the registry.
 
-    A resumed session only registers once its startup prompts are answered
-    (a large one asks whether to resume from a summary), so right after a
-    restore most sessions are visible only through their command line.
+    Claude Code leaves a session out of the registry when it was started from
+    inside another session: it inherits that session's CLAUDE_CODE_* variables
+    and runs as its child. The command line still tells which session it is.
     """
     for entry in PROC.iterdir():
         if not entry.name.isdigit() or int(entry.name) in known_pids:

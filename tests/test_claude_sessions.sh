@@ -208,7 +208,7 @@ crash
 assert_eq "one window each" 2 "$(windows_opened)"
 teardown
 
-echo "snapshot: a resumed session that has not registered yet is recorded"
+echo "snapshot: a resumed session missing from the registry is recorded"
 setup
 three_sessions_in_two_windows
 proc 304 claude 100 5304 claude --resume $D
