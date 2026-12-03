@@ -46,15 +46,14 @@
 
   <!-- Block all other traffic to the 192.168.122.0/24 segment (lateral movement between
        VMs sharing virbr0). Must be lower priority number (evaluated earlier) than the
-       general port-based accepts below, or a generic accept would let it through. -->
+       general port-based accepts below, or a generic accept would let it through.
+       This has to be an <all> match, not <ip>. libvirt puts <ip> rules in ebtables and
+       <tcp>/<udp>/<icmp>/<all> rules in iptables, and priorities only order rules within
+       one of the two. clean-traffic accepts every outbound IPv4 frame in ebtables at
+       priority -650, so an <ip> drop here is never reached: it blocked nothing, and the
+       SSH and NTP accepts below let a VM reach its siblings on those ports. -->
   <rule action='drop' direction='out' priority='200'>
-    <ip dstipaddr='192.168.122.0' dstipmask='255.255.255.0'/>
-  </rule>
-  <!-- Explicit icmp-specific block: the generic <ip> match above did not catch icmp echo
-       in testing (ping to a sibling VM got through even though TCP was correctly blocked),
-       so block it explicitly rather than relying on the protocol-agnostic <ip> rule. -->
-  <rule action='drop' direction='out' priority='200'>
-    <icmp dstipaddr='192.168.122.0' dstipmask='255.255.255.0'/>
+    <all dstipaddr='192.168.122.0' dstipmask='255.255.255.0'/>
   </rule>
 
   <!-- General allowlist for what's left (SSH, NTP, ICMP diagnostics). Direct 80/443 is

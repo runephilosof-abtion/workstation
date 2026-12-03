@@ -28,12 +28,10 @@
     <tcp dstportstart='53' dstipaddr='192.168.122.1'/>
   </rule>
 
-  <!-- No traffic to other VMs (or the host) on 192.168.122.0/24. -->
+  <!-- No traffic to other VMs (or the host) on 192.168.122.0/24. This has to be an <all>
+       match, not <ip>; vm-egress-lockdown.xml explains why. -->
   <rule action='drop' direction='out' priority='200'>
-    <ip dstipaddr='192.168.122.0' dstipmask='255.255.255.0'/>
-  </rule>
-  <rule action='drop' direction='out' priority='200'>
-    <icmp dstipaddr='192.168.122.0' dstipmask='255.255.255.0'/>
+    <all dstipaddr='192.168.122.0' dstipmask='255.255.255.0'/>
   </rule>
 
   <!-- Everything else, i.e. the internet, is allowed. -->
