@@ -311,15 +311,18 @@ Limits:
   title yet, is restored as a tab of one extra window.
 - Only Claude sessions are restored: plain shell tabs, window positions and
   workspaces are not.
-- Up to a minute of changes (a session started, a tab dragged to another
-  window) can be missing from the last snapshot.
+- Up to a minute of changes (a session started or closed) can be missing from
+  the last snapshot. The window and tab layout is only read again when the set
+  of sessions changes or the stored one is 10 minutes old, because reading it
+  stalls gnome-terminal (typing freezes) for up to a second with many windows.
+  A tab dragged to another window is therefore picked up within 10 minutes.
 
 ## Layout
 
 - `site.yml` — entry point; add future roles (packages, dotfiles, …) here
 - `roles/dev-vms/` — virtualization packages, libvirt network, template image
   download, and the `vm-new`/`vm-dispose`/`vm-ip`/`vm-list`/`vm-keys`/
-  `vm-copy-repos` scripts
+  `vm-copy-repos`/`vm-lockdown` scripts
 - `roles/claude-code/` — host Claude Code settings: sets `cleanupPeriodDays`
   (`claude_code_cleanup_period_days`, default 90) in `~/.claude/settings.json`,
   leaving the file's other settings alone

@@ -30,6 +30,8 @@ CURRENT = STATE_DIR / "current.json"
 HISTORY = STATE_DIR / "history"
 LAST_OFFERED = STATE_DIR / "last-offered"
 HISTORY_KEEP = 20
+# How long a snapshot may reuse the terminal layout while its sessions stay the same.
+LAYOUT_MAX_AGE = 10 * 60
 
 # Overridable so the tests can describe processes with plain files.
 PROC = Path(os.environ.get("CLAUDE_SESSIONS_PROC") or "/proc")
@@ -250,6 +252,29 @@ def place(sessions, layout):
     return list(windows.values()), unplaced
 
 
+def reuse_layout(current, sessions):
+    """The previous snapshot's windows and tabs, refilled with `sessions`, while
+    the same sessions are open and that layout is recent; otherwise None.
+
+    Reading the layout blocks gnome-terminal for up to a second with many
+    windows, long enough to swallow keystrokes, so it is not done every minute.
+    A tab moved to another window while no session opens or closes is picked up
+    within LAYOUT_MAX_AGE.
+    """
+    if current is None or current.get("boot_id") != boot_id():
+        return None
+    read_at = current.get("layout_read_at")
+    if not isinstance(read_at, int) or not 0 <= time.time() - read_at < LAYOUT_MAX_AGE:
+        return None
+    by_id = {s["session_id"]: s for s in sessions}
+    if len(by_id) != len(sessions):
+        return None
+    if sorted(s["session_id"] for s in sessions_in(current)) != sorted(by_id):
+        return None
+    windows = [[by_id[s["session_id"]] for s in window] for window in current["windows"]]
+    return windows, [by_id[s["session_id"]] for s in current["unplaced"]]
+
+
 # --- snapshots ---------------------------------------------------------------
 
 
@@ -308,15 +333,22 @@ def cmd_snapshot(_args):
         return 0
     sessions = [describe(s) for srv, s in candidates if srv == server]
 
-    windows, unplaced = place(sessions, read_layout())
-    for _ in range(2):
-        if not unplaced:
-            break
-        time.sleep(0.3)
+    layout_read_at = int(time.time())
+    reused = reuse_layout(current, sessions)
+    if reused is not None:
+        windows, unplaced = reused
+        layout_read_at = current["layout_read_at"]
+    else:
         windows, unplaced = place(sessions, read_layout())
+        for _ in range(2):
+            if not unplaced:
+                break
+            time.sleep(0.3)
+            windows, unplaced = place(sessions, read_layout())
 
     snapshot = {
         "taken_at": int(time.time()),
+        "layout_read_at": layout_read_at,
         "boot_id": boot_id(),
         "terminal_server": server,
         "windows": [[stored(s) for s in window] for window in windows],

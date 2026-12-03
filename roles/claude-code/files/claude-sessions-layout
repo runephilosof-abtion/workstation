@@ -38,7 +38,10 @@ def main():
         for frame in find(app, Atspi.Role.FRAME, depth=1):
             tabs = [
                 tab.get_name() or ""
-                for tab_list in find(frame, Atspi.Role.PAGE_TAB_LIST)
+                # The tab list sits at frame/filler/page tab list. Searching
+                # deeper walks every window's hidden menu bar, and each step is
+                # a round trip that blocks the terminal's main thread.
+                for tab_list in find(frame, Atspi.Role.PAGE_TAB_LIST, depth=2)
                 for tab in find(tab_list, Atspi.Role.PAGE_TAB, depth=1)
             ]
             # A window with one tab hides its tab bar and leaves the tab unnamed.

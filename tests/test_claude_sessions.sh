@@ -208,6 +208,44 @@ crash
 assert_eq "one window each" 2 "$(windows_opened)"
 teardown
 
+echo "snapshot: keeps the layout while the same sessions are open"
+setup
+three_sessions_in_two_windows
+"$SCRIPT" snapshot
+export STUB_LAYOUT='{"windows":[["✳ Fix the build","◐ Write docs","✳ Upgrade Rails"]]}'
+transcript $A "$W/a" "Fix the build faster"
+"$SCRIPT" snapshot
+crash
+OUT=$("$SCRIPT" restore --yes 2>&1)
+assert_eq "does not read the layout again" 2 "$(windows_opened)"
+assert_contains "but takes up the new title" "$OUT" "Fix the build faster"
+teardown
+
+echo "snapshot: reads the layout again when a session opens"
+setup
+three_sessions_in_two_windows
+"$SCRIPT" snapshot
+session 304 $D "$W/d" "Tune the queue"
+export STUB_LAYOUT='{"windows":[["✳ Fix the build"],["◐ Write docs","✳ Upgrade Rails","✳ Tune the queue"]]}'
+"$SCRIPT" snapshot
+crash
+"$SCRIPT" restore --yes > /dev/null 2>&1
+assert_contains "and records the new grouping" "$(cat "$STUB_LOG")" "_tab $W/b $B $W/c $C $W/d $D"
+teardown
+
+echo "snapshot: reads the layout again once it is ten minutes old"
+setup
+three_sessions_in_two_windows
+"$SCRIPT" snapshot
+CURRENT=$XDG_STATE_HOME/claude-sessions/current.json
+sed -i -E 's/"layout_read_at": [0-9]+/"layout_read_at": '"$(( $(date +%s) - 600 ))"'/' "$CURRENT"
+export STUB_LAYOUT='{"windows":[["✳ Fix the build","◐ Write docs","✳ Upgrade Rails"]]}'
+"$SCRIPT" snapshot
+crash
+"$SCRIPT" restore --yes > /dev/null 2>&1
+assert_eq "and records the new grouping" 1 "$(windows_opened)"
+teardown
+
 echo "snapshot: a resumed session missing from the registry is recorded"
 setup
 three_sessions_in_two_windows
