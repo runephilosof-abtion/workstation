@@ -1,0 +1,45 @@
+From 878040f66dc148026a129e742e925a4ba3dcbb36 Mon Sep 17 00:00:00 2001
+From: Rune Philosof <rp@abtion.com>
+Date: Tue, 17 Nov 2026 10:32:04 +0100
+Subject: [PATCH] fix compilation on linux 6.1.191
+
+The 6.1 stable series backported the upstream commit 878a82c23469
+("ACPI: battery: Pass battery hook pointer to hook callbacks") in
+6.1.191, as a dependency of a dell-laptop fix. The add_battery and
+remove_battery callbacks there now take a struct acpi_battery_hook *,
+so the 6.2.0 version check picks the old prototypes and the build
+fails with -Werror=incompatible-pointer-types.
+
+Lower the check for the battery hook callbacks to 6.1.191. The
+5.15 and 5.10 stable series have not backported the change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ librem_ec_acpi.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/librem_ec_acpi.c b/librem_ec_acpi.c
+index 15a23d0..68ff99e 100644
+--- a/librem_ec_acpi.c
++++ b/librem_ec_acpi.c
+@@ -256,7 +256,7 @@ static ssize_t charge_control_end_threshold_store(
+ 
+ static DEVICE_ATTR_RW(charge_control_end_threshold);
+ 
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,2,0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,1,191)
+ static int librem_ec_battery_add(struct power_supply *battery, struct acpi_battery_hook *hook)
+ #else
+ static int librem_ec_battery_add(struct power_supply *battery)
+@@ -272,7 +272,7 @@ static int librem_ec_battery_add(struct power_supply *battery)
+ 	return 0;
+ }
+ 
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,2,0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,1,191)
+ static int librem_ec_battery_remove(struct power_supply *battery, struct acpi_battery_hook *hook)
+ #else
+ static int librem_ec_battery_remove(struct power_supply *battery)
+-- 
+2.39.5
+
