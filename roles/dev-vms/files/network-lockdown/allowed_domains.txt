@@ -30,3 +30,4 @@ satispress.abtion.com
 .postgresql.org
 .redis.io
 .php.net
+source.puri.sm
