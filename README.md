@@ -49,6 +49,21 @@ real enforcement point is the **host**, which the guest can't see or modify:
   VMs whose work the allowlist keeps getting in the way of, not for untrusted
   code. That filter still blocks traffic to other VMs and the host on
   `192.168.122.0/24` (except DNS), since every VM holds its own credentials.
+- **Switching an existing VM**: `vm-lockdown <name> off` moves a running VM to
+  `vm-egress-open` and removes the proxy settings inside it (`/etc/environment`,
+  apt, Docker's systemd drop-in); `vm-lockdown <name> on` does the reverse, and
+  `vm-lockdown <name>` shows which it has. The change applies at once and
+  survives restarts. Docker inside the VM is restarted to pick up its proxy
+  setting, which stops running containers, and programs already running keep
+  the proxy settings they started with, so log in again and restart them.
+  libvirt does not replace a running VM's rules atomically: for a fraction of
+  a second during the switch (0.1-0.3s measured) the VM is not filtered at all,
+  other VMs and the host included. The same happens to every running VM using
+  a filter when its definition *changes* (re-running the playbook with the
+  filters unchanged does not). If that matters for what a VM is running, shut
+  it down, change the `filterref` with `virsh edit`, start it, and then run
+  `vm-lockdown <name> on|off`: with the filter already in place it only
+  updates the proxy settings.
 - **This is a backstop, not a substitute for per-project containment.** A
   project running something like a web server as its own dedicated low-priv
   system user (see `example-project`'s `vm-notes/` for a worked
@@ -128,6 +143,7 @@ ansible-playbook site.yml -K --tags squid
 vm-new myproject              # create a VM (options: --mem MB --vcpus N --disk SIZE)
 vm-new ai --copy-repos ~/repos  # ...and copy every repo under ~/repos into it
 vm-new scratch --open-network # no egress lockdown/proxy (VMs still isolated from each other)
+vm-lockdown myproject off     # same for a running VM; "on" puts the lockdown back, no argument shows which
 ssh myproject                 # or connect VSCode via Remote-SSH to host "myproject"
 vm-keys myproject             # print the VM's own SSH/GPG public keys, to add on GitHub
 vm-copy-repos myproject ~/repos  # copy repos into an existing VM (skips ones already there)
@@ -322,7 +338,7 @@ default to the same paths (overridable per-invocation via `VM_CONNECT`,
 tests/run.sh
 ```
 
-Runs `tests/test_*.sh` against `vm-new`/`vm-dispose`/`vm-ip`/`vm-list`/`vm-copy-repos` with a stubbed
+Runs `tests/test_*.sh` against `vm-new`/`vm-dispose`/`vm-ip`/`vm-list`/`vm-copy-repos`/`vm-lockdown` with a stubbed
 `virsh`/`qemu-img`/`cloud-localds`/`virt-install`/`ssh-keygen`/`ssh`
 (`tests/fixtures/bin/`, put first on `PATH`; the fake `ssh` runs the "remote"
 command locally when `STUB_SSH_EXEC=1`, which is how `vm-copy-repos`' git

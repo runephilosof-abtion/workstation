@@ -133,6 +133,7 @@
     - vm-list
     - vm-keys
     - vm-copy-repos
+    - vm-lockdown
   tags: user
 
 - name: Create SSH config fragment directory

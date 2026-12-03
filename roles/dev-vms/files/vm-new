@@ -139,6 +139,7 @@ EOF
 # The vm-egress-lockdown nwfilter attached below blocks direct internet HTTP/HTTPS —
 # everything must go through the host's squid proxy instead. write_files runs before
 # package_update/packages/runcmd, so apt (and the nodesource curl step) can already reach it.
+# vm-lockdown writes and removes these same settings in an existing VM; keep the two in step.
 if [[ $OPEN_NETWORK == 0 ]]; then
   cat >> "$WORK/user-data" <<EOF
   - path: /etc/apt/apt.conf.d/95proxy

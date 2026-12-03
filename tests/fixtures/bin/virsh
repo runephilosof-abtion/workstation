@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
 # Fake virsh: records its argv (so tests can assert exactly what a script passed
 # it, e.g. that a domain name went through --domain rather than positionally),
-# and fakes just enough output/exit status for destroy/undefine/domifaddr/domstate/list
-# to drive vm-new/vm-dispose/vm-ip/vm-list without a real libvirt.
+# and fakes just enough output/exit status for destroy/undefine/domifaddr/domstate/list/
+# dumpxml/update-device to drive vm-new/vm-dispose/vm-ip/vm-list/vm-lockdown without a
+# real libvirt.
 [[ -n ${STUB_LOG:-} ]] && printf 'virsh %s\n' "$*" >> "$STUB_LOG"
 
 sub=
 dom=
+file=
 prev=
 for a in "$@"; do
   if [[ -n $prev ]]; then
     [[ $prev == --domain ]] && dom=$a
+    [[ $prev == --file ]] && file=$a
     prev=
     continue
   fi
   case $a in
-    --connect | --domain) prev=$a; continue ;;
+    --connect | --domain | --file) prev=$a; continue ;;
   esac
   [[ -z $sub ]] && sub=$a
 done
@@ -43,6 +46,16 @@ case $sub in
   list)
     [[ -n ${STUB_LIST_NAMES:-} ]] && printf '%s\n' "$STUB_LIST_NAMES"
     exit "${STUB_VIRSH_LIST_EXIT:-0}"
+    ;;
+  # STUB_DUMPXML is the file holding the domain XML to print; the device XML a script
+  # passes to update-device is a temp file, so it's copied to STUB_DEVICE_XML to outlive it.
+  dumpxml)
+    [[ -n ${STUB_DUMPXML:-} ]] && cat "$STUB_DUMPXML"
+    exit "${STUB_VIRSH_DUMPXML_EXIT:-0}"
+    ;;
+  update-device)
+    [[ -n ${STUB_DEVICE_XML:-} && -n $file ]] && cp "$file" "$STUB_DEVICE_XML"
+    exit "${STUB_VIRSH_UPDATE_DEVICE_EXIT:-0}"
     ;;
   *) exit 0 ;;
 esac

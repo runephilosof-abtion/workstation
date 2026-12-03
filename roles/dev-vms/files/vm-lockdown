@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: vm-lockdown <name> [on|off]" >&2
+  echo "  on   allowlisted egress only, through the host's squid proxy (vm-new's default)" >&2
+  echo "  off  direct internet access, no allowlist (same as vm-new --open-network)" >&2
+  echo "  with neither, shows which of the two the VM has" >&2
+  exit 1
+}
+
+NAME=${1:-}
+MODE=${2:-}
+[[ -n $NAME && $NAME != -* && $# -le 2 ]] || usage
+case $MODE in
+  '' | on | off) ;;
+  *) usage ;;
+esac
+
+CONNECT=${VM_CONNECT:-qemu:///system}
+PROXY=http://192.168.122.1:3128
+
+interfaces() { sed -n '/<interface /,/<\/interface>/p'; }
+filter_of() { sed -n "s/.*<filterref filter='\([^']*\)'.*/\1/p"; }
+
+# The persistent definition, so what's read (and written back) carries none of
+# the runtime-only attributes a running VM's interface has.
+XML=$(virsh --connect "$CONNECT" dumpxml --domain "$NAME" --inactive)
+IFACE=$(interfaces <<<"$XML")
+COUNT=$(grep -c '<interface ' <<<"$IFACE" || true)
+[[ $COUNT == 1 ]] || { echo "VM '$NAME' has $COUNT network interfaces; vm-lockdown only handles VMs with exactly one" >&2; exit 1; }
+CURRENT=$(filter_of <<<"$IFACE")
+
+if [[ -z $MODE ]]; then
+  case $CURRENT in
+    vm-egress-lockdown) echo "on (vm-egress-lockdown: allowlisted egress through the host's proxy)" ;;
+    vm-egress-open) echo "off (vm-egress-open: direct internet access)" ;;
+    '') echo "off (no nwfilter at all: nothing is blocked, not even traffic to other VMs)" ;;
+    *) echo "unknown (nwfilter '$CURRENT' is not one of vm-new's)" ;;
+  esac
+  exit 0
+fi
+
+# Both halves have to change together: the nwfilter on the host, and the proxy
+# settings inside the VM. Locked down without them nothing in the VM finds the
+# proxy; open with them everything still aims at a proxy the open filter blocks.
+# The second half needs the VM up, so refuse rather than leave the two apart.
+STATE=$(virsh --connect "$CONNECT" domstate --domain "$NAME")
+[[ $STATE == running ]] || { echo "VM '$NAME' is $STATE; start it first (virsh start $NAME): the proxy settings inside it change too" >&2; exit 1; }
+ssh -o ConnectTimeout=10 "$NAME" true || { echo "can't reach '$NAME' over ssh; nothing changed (stale address? try: vm-ip $NAME)" >&2; exit 1; }
+
+if [[ $MODE == on ]]; then
+  FILTER=vm-egress-lockdown
+else
+  FILTER=vm-egress-open
+fi
+
+# --live swaps the filter on the running VM (connections already open, this ssh
+# session included, carry on); --config keeps it across restarts.
+#
+# libvirt doesn't swap a running VM's rules atomically: a few seconds after the
+# swap it rebuilds them, and for a fraction of a second in between (0.1-0.3s
+# measured) the VM is not filtered at all, siblings and host included. So swap
+# only what isn't already in place: running this again, e.g. after the ssh step
+# below failed, must not reopen that window.
+LIVE=$(virsh --connect "$CONNECT" dumpxml --domain "$NAME" | interfaces | filter_of)
+FLAGS=()
+[[ $LIVE == "$FILTER" ]] || FLAGS+=(--live)
+[[ $CURRENT == "$FILTER" ]] || FLAGS+=(--config)
+if [[ ${#FLAGS[@]} -gt 0 ]]; then
+  DEVICE=$(mktemp)
+  trap 'rm -f "$DEVICE"' EXIT
+  sed -e '/<filterref .*\/>/d' -e '/<filterref /,/<\/filterref>/d' \
+    -e "s|</interface>|  <filterref filter='$FILTER'/>\n&|" <<<"$IFACE" > "$DEVICE"
+  virsh --connect "$CONNECT" update-device --domain "$NAME" --file "$DEVICE" "${FLAGS[@]}" > /dev/null
+fi
+
+# The proxy settings are the ones vm-new's cloud-init writes for a locked-down
+# VM; keep the two in step.
+ssh "$NAME" sudo bash -s -- "$MODE" "$PROXY" <<'EOF' || { echo "the nwfilter is now $FILTER, but updating the proxy settings inside '$NAME' failed; run this again" >&2; exit 1; }
+set -euo pipefail
+MODE=$1
+PROXY=$2
+APT=/etc/apt/apt.conf.d/95proxy
+DOCKER=/etc/systemd/system/docker.service.d/http-proxy.conf
+DOCKER_BEFORE=$(cat "$DOCKER" 2>/dev/null || true)
+
+sed -i -E '/^(https?_proxy|HTTPS?_PROXY|no_proxy)=/d' /etc/environment
+if [[ $MODE == on ]]; then
+  cat >> /etc/environment <<E
+http_proxy=$PROXY
+https_proxy=$PROXY
+HTTP_PROXY=$PROXY
+HTTPS_PROXY=$PROXY
+no_proxy=localhost,127.0.0.1
+E
+  cat > "$APT" <<E
+Acquire::http::Proxy "$PROXY";
+Acquire::https::Proxy "$PROXY";
+E
+  mkdir -p "$(dirname "$DOCKER")"
+  cat > "$DOCKER" <<E
+[Service]
+Environment="HTTP_PROXY=$PROXY" "HTTPS_PROXY=$PROXY" "NO_PROXY=localhost,127.0.0.1"
+E
+else
+  rm -f "$APT" "$DOCKER"
+fi
+
+# dockerd only reads its proxy at start, and restarting it stops the running
+# containers, so only when its setting actually changed.
+if [[ $DOCKER_BEFORE != "$(cat "$DOCKER" 2>/dev/null || true)" ]]; then
+  systemctl daemon-reload
+  if systemctl is-active --quiet docker; then
+    systemctl restart docker
+    echo "restarted docker inside the VM to change its proxy; containers that were running are stopped"
+  fi
+fi
+EOF
+
+if [[ $MODE == on ]]; then
+  echo "VM '$NAME': lockdown on. It reaches only the allowlisted domains, through the host's proxy."
+else
+  echo "VM '$NAME': lockdown off. It reaches any internet host directly; only traffic to other VMs and the host is blocked."
+fi
+echo "Programs already running in the VM keep their old proxy settings: log in again, and restart them (Claude Code, dev servers) from the new login."
