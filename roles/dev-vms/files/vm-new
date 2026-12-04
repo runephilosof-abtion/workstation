@@ -373,7 +373,7 @@ virt-install \
   --memory "$MEM" \
   --vcpus "$VCPUS" \
   "${CPU_ARGS[@]}" \
-  --disk "path=$DISK_PATH,format=qcow2,bus=virtio" \
+  --disk "path=$DISK_PATH,format=qcow2,bus=virtio,discard=unmap,detect_zeroes=unmap" \
   --disk "path=$SEED_PATH,device=cdrom" \
   --osinfo detect=on,require=off \
   --boot uefi \
