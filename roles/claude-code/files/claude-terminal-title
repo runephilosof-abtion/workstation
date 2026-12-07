@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Claude Code hook: title the terminal tab "<glyph> <project folder> · <session title>".
+
+Claude Code titles the tab with the session's topic alone, which makes windows
+in different projects hard to tell apart. With CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
+it leaves the title to this hook, run on SessionStart, UserPromptSubmit,
+Notification and Stop: busy from a prompt until Claude stops or asks for you.
+
+The session title is the one claude-sessions matches tabs by: the last /rename,
+else the generated topic. Hooks have no controlling terminal, so the title is
+written to the terminal of the nearest ancestor that has one: Claude Code.
+"""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+BUSY, IDLE = "◐", "✳"
+SEPARATOR = " · "
+
+
+def session_title(transcript):
+    try:
+        data = Path(transcript).read_bytes()
+    except (OSError, TypeError, ValueError):
+        return ""
+    for entry_type, key in (("custom-title", "customTitle"), ("ai-title", "aiTitle")):
+        at = data.rfind(f'"type":"{entry_type}"'.encode())
+        if at < 0:
+            continue
+        start = data.rfind(b"\n", 0, at) + 1
+        end = data.find(b"\n", at)
+        try:
+            title = json.loads(data[start : end if end >= 0 else len(data)]).get(key)
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    return ""
+
+
+def terminal():
+    """The terminal device of the nearest ancestor process attached to one."""
+    if os.environ.get("CLAUDE_TERMINAL_TITLE_TTY"):
+        return os.environ["CLAUDE_TERMINAL_TITLE_TTY"]
+    pid = os.getppid()
+    for _ in range(10):
+        if pid <= 1:
+            break
+        try:
+            device = os.readlink(f"/proc/{pid}/fd/0")
+            if re.fullmatch(r"/dev/(pts/\d+|tty\d*)", device):
+                return device
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            pid = int(stat[stat.rindex(")") + 2 :].split()[1])
+        except (OSError, ValueError):
+            break
+    return None
+
+
+def main():
+    try:
+        hook = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    glyph = BUSY if hook.get("hook_event_name") == "UserPromptSubmit" else IDLE
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook.get("cwd") or os.getcwd()
+    label = os.path.basename(project.rstrip("/")) or project
+    title = session_title(hook.get("transcript_path"))
+    text = f"{glyph} {label}{SEPARATOR}{title}" if title else f"{glyph} {label}"
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text)
+
+    device = terminal()
+    if device:
+        try:
+            with open(device, "w", encoding="utf-8") as tty:
+                tty.write(f"\033]0;{text}\a")
+        except OSError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

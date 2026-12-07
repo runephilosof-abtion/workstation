@@ -208,6 +208,23 @@ crash
 assert_eq "one window each" 2 "$(windows_opened)"
 teardown
 
+echo "snapshot: finds tabs that claude-terminal-title puts the project folder in"
+setup
+terminal
+session 301 $A "$W/a" "Fix the build"
+session 302 $B "$W/b" "Tidy · the docs"
+session 303 $C "$W/c" "Upgrade Rails"
+export STUB_LAYOUT='{"windows":[["✳ a · Fix the build","◐ b · Tidy · the docs"],["✳ Upgrade Rails"]]}'
+"$SCRIPT" snapshot
+crash
+"$SCRIPT" restore --yes > /dev/null 2>&1
+LOG=$(cat "$STUB_LOG")
+assert_eq "opens two windows" 2 "$(windows_opened)"
+assert_contains "the folder-titled tabs share a window, a title with the separator in it too" "$LOG" \
+  "_tab $W/a $A $W/b $B"
+assert_contains "a tab Claude Code titled still has its own window" "$LOG" "_tab $W/c $C"
+teardown
+
 echo "snapshot: keeps the layout while the same sessions are open"
 setup
 three_sessions_in_two_windows

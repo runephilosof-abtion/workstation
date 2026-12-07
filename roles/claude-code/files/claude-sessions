@@ -221,9 +221,18 @@ def read_layout():
         return []
 
 
-def without_status_glyph(title):
-    # Claude Code starts the terminal title with a glyph that changes while it works.
-    return re.sub(r"^\W\s+", "", title).strip()
+def tab_names(title):
+    """The session titles a tab title may stand for.
+
+    Claude Code, or claude-terminal-title in its place, starts the title with a
+    glyph that changes while it works; claude-terminal-title then puts the
+    project folder in front of the session title.
+    """
+    title = re.sub(r"^\W\s+", "", title).strip()
+    names = {title}
+    if " · " in title:
+        names.add(title.split(" · ", 1)[1].strip())
+    return names
 
 
 def place(sessions, layout):
@@ -234,13 +243,13 @@ def place(sessions, layout):
     the layout; a session whose tab is not found ends up in `unplaced`.
     """
     free = [
-        (window, tab, without_status_glyph(title))
+        (window, tab, tab_names(title))
         for window, tabs in enumerate(layout)
         for tab, title in enumerate(tabs)
     ]
     slots, unplaced = {}, []
     for session in sessions:
-        slot = next((f for f in free if f[2] in session["titles"]), None)
+        slot = next((f for f in free if f[2] & set(session["titles"])), None)
         if slot is None:
             unplaced.append(session)
         else:

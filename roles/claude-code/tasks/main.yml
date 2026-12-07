@@ -1,7 +1,8 @@
 ---
 # Claude Code rewrites ~/.claude/settings.json itself (/config, plugins, ...),
-# so only this key is managed: the file is read, the key merged in, and it is
-# written back only when the value differs.
+# so only a few keys are managed: the file is read, those keys merged in, and
+# it is written back only when that changes it. Hook lists are appended to, so
+# hooks added by hand stay.
 - name: Create Claude Code config directory
   ansible.builtin.file:
     path: "{{ ansible_env.HOME }}/.claude"
@@ -22,19 +23,36 @@
   when: claude_code_settings_stat.stat.exists
   tags: user
 
-- name: Set cleanupPeriodDays in Claude Code user settings
+- name: Merge the managed keys into Claude Code user settings
   vars:
     claude_code_settings: >-
       {{ (claude_code_settings_raw.content | b64decode | from_json)
          if claude_code_settings_stat.stat.exists else {} }}
+    # claude-terminal-title titles the tab instead of Claude Code, to add the
+    # project folder.
+    claude_code_title_hook:
+      hooks:
+        - type: command
+          command: "{{ ansible_env.HOME }}/.local/bin/claude-terminal-title"
+    claude_code_managed_settings:
+      cleanupPeriodDays: "{{ claude_code_cleanup_period_days | int }}"
+      env:
+        CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1"
+      hooks:
+        SessionStart: ["{{ claude_code_title_hook }}"]
+        UserPromptSubmit: ["{{ claude_code_title_hook }}"]
+        Notification: ["{{ claude_code_title_hook }}"]
+        Stop: ["{{ claude_code_title_hook }}"]
+    claude_code_merged_settings: >-
+      {{ claude_code_settings
+         | combine(claude_code_managed_settings, recursive=True, list_merge='append_rp') }}
   ansible.builtin.copy:
     content: >-
-      {{ claude_code_settings
-         | combine({'cleanupPeriodDays': claude_code_cleanup_period_days | int})
+      {{ claude_code_merged_settings
          | to_nice_json(indent=2, sort_keys=False, ensure_ascii=False) }}
     dest: "{{ ansible_env.HOME }}/.claude/settings.json"
     mode: "0600"
-  when: claude_code_settings.cleanupPeriodDays | default(none) != claude_code_cleanup_period_days | int
+  when: claude_code_merged_settings != claude_code_settings
   tags: user
 
 - name: Install what claude-sessions needs to read the terminal layout and notify
@@ -54,7 +72,7 @@
     mode: "0755"
   tags: [user, claude-sessions]
 
-- name: Install claude-sessions
+- name: Install claude-sessions and the terminal title hook
   ansible.builtin.copy:
     src: "{{ item }}"
     dest: "{{ ansible_env.HOME }}/.local/bin/{{ item }}"
@@ -62,6 +80,7 @@
   loop:
     - claude-sessions
     - claude-sessions-layout
+    - claude-terminal-title
   tags: [user, claude-sessions]
 
 - name: Create systemd user unit directory
