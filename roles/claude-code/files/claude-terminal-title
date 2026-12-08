@@ -6,38 +6,178 @@ in different projects hard to tell apart. With CLAUDE_CODE_DISABLE_TERMINAL_TITL
 it leaves the title to this hook, run on SessionStart, UserPromptSubmit,
 Notification and Stop: busy from a prompt until Claude stops or asks for you.
 
-The session title is the one claude-sessions matches tabs by: the last /rename,
-else the generated topic. Hooks have no controlling terminal, so the title is
-written to the terminal of the nearest ancestor that has one: Claude Code.
+That variable also stops Claude Code from generating a session title, so this
+hook makes one. At the end of the first turn, by when Claude has usually read
+what a pasted Asana or GitHub link points to, it asks Haiku in the background
+for a title from the start of the transcript, and asks again after the third
+turn in case the topic has moved. The title shows in the tab as soon as it
+arrives; the next prompt hands it to Claude Code as the session title, the
+same as /rename, so /resume and claude-sessions see it too. A /rename of your
+own wins and is never replaced.
+
+The session title shown is the last /rename, else the one made here, else a
+topic Claude Code generated before the variable was set. Hooks have no
+controlling terminal, so the title is written to the terminal of the nearest
+ancestor that has one: Claude Code.
 """
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 BUSY, IDLE = "◐", "✳"
 SEPARATOR = " · "
+# The turns after which a title is made: the first, and once more when the
+# session has found its topic.
+TITLE_AFTER_TURNS = (1, 3)
+EXCERPT_CHARS = 6000
+STATE_DIR = (
+    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    / "claude-terminal-title"
+)
+TITLE_PROMPT = """\
+Below is the start of a Claude Code session: the user's messages, Claude's \
+replies and some tool output. Reply with a title for the session of 3 to 7 \
+words that names the task itself. When the user only pasted a link (Asana, \
+GitHub, Sentry and the like), name what the linked task or issue is about, \
+as the tool output and Claude's replies show it, never the link or "look into \
+the link". Sentence case, no quotes, no full stop. Reply with the title alone."""
 
 
-def session_title(transcript):
+# --- transcript ---------------------------------------------------------------
+
+
+def read_transcript(transcript):
     try:
-        data = Path(transcript).read_bytes()
+        return Path(transcript).read_bytes()
     except (OSError, TypeError, ValueError):
+        return b""
+
+
+def last_title(data, entry_type, key):
+    at = data.rfind(f'"type":"{entry_type}"'.encode())
+    if at < 0:
         return ""
-    for entry_type, key in (("custom-title", "customTitle"), ("ai-title", "aiTitle")):
-        at = data.rfind(f'"type":"{entry_type}"'.encode())
-        if at < 0:
-            continue
-        start = data.rfind(b"\n", 0, at) + 1
-        end = data.find(b"\n", at)
+    start = data.rfind(b"\n", 0, at) + 1
+    end = data.find(b"\n", at)
+    try:
+        title = json.loads(data[start : end if end >= 0 else len(data)]).get(key)
+    except (ValueError, AttributeError):
+        return ""
+    return title.strip() if isinstance(title, str) else ""
+
+
+def excerpt(data, limit=EXCERPT_CHARS):
+    """The start of the conversation as plain text, for the title request."""
+
+    def clip(text, n):
+        text = " ".join(str(text).split())
+        return text if len(text) <= n else text[: n - 1] + "…"
+
+    def text_of(content):
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return " ".join(
+                b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+            )
+        return ""
+
+    lines, size = [], 0
+    for raw in data.splitlines():
         try:
-            title = json.loads(data[start : end if end >= 0 else len(data)]).get(key)
-        except (ValueError, AttributeError):
+            entry = json.loads(raw)
+        except ValueError:
             continue
-        if isinstance(title, str) and title.strip():
-            return title.strip()
-    return ""
+        if not isinstance(entry, dict) or entry.get("isMeta"):
+            continue
+        content = (entry.get("message") or {}).get("content")
+        parts = []
+        if entry.get("type") == "user":
+            if isinstance(content, str):
+                content = [{"type": "text", "text": content}]
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text":
+                    text = block.get("text", "")
+                    if not re.match(r"\s*<(system-reminder|command-|local-command)", text):
+                        parts.append("User: " + clip(text, 1500))
+                elif block.get("type") == "tool_result":
+                    result = text_of(block.get("content"))
+                    if result.strip():
+                        parts.append("Tool output: " + clip(result, 600))
+        elif entry.get("type") == "assistant":
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and block.get("text", "").strip():
+                    parts.append("Claude: " + clip(block["text"], 1000))
+                elif block.get("type") == "tool_use":
+                    call = json.dumps(block.get("input"), ensure_ascii=False)
+                    parts.append(f"Claude used {block.get('name')}: " + clip(call, 200))
+        for part in parts:
+            if size + len(part) > limit:
+                return "\n".join(lines)
+            lines.append(part)
+            size += len(part) + 1
+    return "\n".join(lines)
+
+
+# --- state --------------------------------------------------------------------
+# Per session: the title made here, the titles handed to Claude Code, the
+# turns ended so far and the glyph last shown.
+
+
+def state_path(session_id):
+    if not session_id or not re.fullmatch(r"[\w-]+", session_id):
+        return None
+    return STATE_DIR / f"{session_id}.json"
+
+
+def load_state(session_id):
+    path = state_path(session_id)
+    try:
+        state = json.loads(path.read_text()) if path else {}
+    except (OSError, ValueError):
+        state = {}
+    return state if isinstance(state, dict) else {}
+
+
+def save_state(session_id, **changes):
+    """Merge changes into the session's state, re-read first so that the
+    background title request and the hook do not undo each other."""
+    path = state_path(session_id)
+    if path is None:
+        return {}
+    state = load_state(session_id)
+    state.update(changes)
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False))
+        tmp.replace(path)
+    except OSError:
+        pass
+    return state
+
+
+def renamed_by_user(custom, state):
+    """A /rename title, as opposed to one this hook handed to Claude Code."""
+    ours = [state.get("title"), *(state.get("applied") or [])]
+    return bool(custom) and custom not in ours
+
+
+def shown_title(data, state):
+    custom = last_title(data, "custom-title", "customTitle")
+    if renamed_by_user(custom, state):
+        return custom
+    return state.get("title") or custom or last_title(data, "ai-title", "aiTitle")
+
+
+# --- terminal -----------------------------------------------------------------
 
 
 def terminal():
@@ -59,25 +199,129 @@ def terminal():
     return None
 
 
-def main():
-    try:
-        hook = json.load(sys.stdin)
-    except ValueError:
-        return 0
-    glyph = BUSY if hook.get("hook_event_name") == "UserPromptSubmit" else IDLE
-    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook.get("cwd") or os.getcwd()
-    label = os.path.basename(project.rstrip("/")) or project
-    title = session_title(hook.get("transcript_path"))
+def set_title(device, glyph, label, title):
     text = f"{glyph} {label}{SEPARATOR}{title}" if title else f"{glyph} {label}"
     text = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text)
-
-    device = terminal()
     if device:
         try:
             with open(device, "w", encoding="utf-8") as tty:
                 tty.write(f"\033]0;{text}\a")
         except OSError:
             pass
+
+
+# --- title request --------------------------------------------------------------
+
+
+def ask_for_title(conversation):
+    """A title from Haiku, or "" when the request fails. The request loads no
+    settings, hooks, tools or MCP servers, and is not saved as a session."""
+    command = os.environ.get("CLAUDE_TERMINAL_TITLE_CLAUDE", "claude")
+    try:
+        result = subprocess.run(
+            [
+                command, "-p", "--model", "haiku", "--no-session-persistence",
+                "--setting-sources", "", "--strict-mcp-config", "--tools", "",
+                "--disable-slash-commands", "--system-prompt", TITLE_PROMPT,
+            ],
+            input=conversation,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "CLAUDE_TERMINAL_TITLE_CHILD": "1"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if result.returncode != 0:
+        return ""
+    line = next((l for l in result.stdout.splitlines() if l.strip()), "")
+    title = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", line).strip().strip("\"'`*#").strip()
+    title = re.sub(r"^title:\s*", "", title, flags=re.I).rstrip(".").strip()
+    return title[:80].strip()
+
+
+def make_title(session_id, transcript, device, label):
+    """Run in the background: ask for a title, keep it, and show it."""
+    conversation = excerpt(read_transcript(transcript))
+    if not conversation:
+        return
+    title = ask_for_title(conversation)
+    if not title:
+        return
+    state = save_state(session_id, title=title)
+    data = read_transcript(transcript)
+    set_title(device, state.get("glyph", IDLE), label, shown_title(data, state))
+
+
+def start_title_request(session_id, transcript, device, label):
+    args = [sys.executable, os.path.abspath(__file__), "--make-title",
+            session_id, transcript, device or "", label]
+    if os.environ.get("CLAUDE_TERMINAL_TITLE_FOREGROUND"):
+        subprocess.run(args, check=False)
+        return
+    try:
+        subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
+
+
+# --- hook -----------------------------------------------------------------------
+
+
+def main():
+    if len(sys.argv) == 6 and sys.argv[1] == "--make-title":
+        make_title(sys.argv[2], sys.argv[3], sys.argv[4] or None, sys.argv[5])
+        return 0
+    if os.environ.get("CLAUDE_TERMINAL_TITLE_CHILD"):
+        return 0  # the title request's own claude run
+    try:
+        hook = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if not isinstance(hook, dict):
+        return 0
+    event = hook.get("hook_event_name")
+    session_id = hook.get("session_id") or ""
+    transcript = hook.get("transcript_path") or ""
+    glyph = BUSY if event == "UserPromptSubmit" else IDLE
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook.get("cwd") or os.getcwd()
+    label = os.path.basename(project.rstrip("/")) or project
+    device = terminal()
+
+    state = save_state(session_id, glyph=glyph)
+    data = read_transcript(transcript)
+    custom = last_title(data, "custom-title", "customTitle")
+    output = None
+
+    if event == "Stop" and state_path(session_id):
+        turns = int(state.get("turns", 0)) + 1
+        state = save_state(session_id, turns=turns)
+        wanted = (
+            turns in TITLE_AFTER_TURNS
+            and not renamed_by_user(custom, state)
+            and not last_title(data, "ai-title", "aiTitle")
+        )
+        if wanted:
+            start_title_request(session_id, transcript, device, label)
+            state = load_state(session_id) or state
+    elif event == "UserPromptSubmit":
+        title = state.get("title")
+        if title and title != custom and not renamed_by_user(custom, state):
+            applied = [t for t in state.get("applied") or [] if t != title]
+            state = save_state(session_id, applied=applied + [title])
+            output = {
+                "hookSpecificOutput": {"hookEventName": event, "sessionTitle": title}
+            }
+
+    set_title(device, glyph, label, shown_title(data, state))
+    if output:
+        print(json.dumps(output, ensure_ascii=False))
     return 0
 
 

@@ -27,6 +27,8 @@ STATE_DIR = (
     / "claude-sessions"
 )
 CURRENT = STATE_DIR / "current.json"
+# Where claude-terminal-title keeps the session titles it makes.
+TITLE_STATE_DIR = STATE_DIR.parent / "claude-terminal-title"
 HISTORY = STATE_DIR / "history"
 LAST_OFFERED = STATE_DIR / "last-offered"
 HISTORY_KEEP = 20
@@ -173,6 +175,16 @@ def last_entry(data, entry_type):
         return {}
 
 
+def made_title(session_id):
+    """The title claude-terminal-title made for the session; it shows in the tab
+    before Claude Code is handed it at the next prompt."""
+    try:
+        state = json.loads((TITLE_STATE_DIR / f"{session_id}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return state.get("title") if isinstance(state, dict) else None
+
+
 def describe(session):
     """Add what the transcript knows: the titles the tab may carry, and the
     directory the session was started in.
@@ -190,6 +202,7 @@ def describe(session):
             data = b""
         titles = [
             last_entry(data, "custom-title").get("customTitle"),
+            made_title(session["session_id"]),
             last_entry(data, "ai-title").get("aiTitle"),
         ] + titles
         started_in = re.search(rb'"cwd":("(?:[^"\\]|\\.)*")', data)

@@ -225,6 +225,20 @@ assert_contains "the folder-titled tabs share a window, a title with the separat
 assert_contains "a tab Claude Code titled still has its own window" "$LOG" "_tab $W/c $C"
 teardown
 
+echo "snapshot: finds a tab by the title claude-terminal-title made, before Claude Code has it"
+setup
+terminal
+session 301 $A "$W/a" "Fix the build"
+session 302 $B "$W/b" "Look into the Asana link"
+mkdir -p "$XDG_STATE_HOME/claude-terminal-title"
+printf '{"title":"Speed up invoice export"}' > "$XDG_STATE_HOME/claude-terminal-title/$B.json"
+export STUB_LAYOUT='{"windows":[["✳ a · Fix the build","✳ b · Speed up invoice export"]]}'
+"$SCRIPT" snapshot
+crash
+"$SCRIPT" restore --yes > /dev/null 2>&1
+assert_contains "both tabs in one window" "$(cat "$STUB_LOG")" "_tab $W/a $A $W/b $B"
+teardown
+
 echo "snapshot: keeps the layout while the same sessions are open"
 setup
 three_sessions_in_two_windows
