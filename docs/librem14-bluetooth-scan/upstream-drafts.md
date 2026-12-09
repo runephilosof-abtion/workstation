@@ -12,8 +12,14 @@ something PureOS would do; that belongs with Debian or the 6.1 stable maintainer
 
 Before posting:
 - New issues need a source.puri.sm account; registration may need manual approval.
-- Chromium from PureOS was not tested, only Google Chrome. Chromium uses the same
-  Web Authentication code, so it is very likely affected, but verify or keep the wording as is.
+- Chromium from PureOS also holds a Bluetooth discovery (seen on 6.12 on 2026-12-09: it logged
+  `Failed to stop discovery` when the adapter vanished). It was not tested on 6.1, but it uses the
+  same Web Authentication code as Chrome.
+- 6.12 is not a complete fix. On 2026-12-09, two adapter crashes happened in one morning on 6.12
+  while the user was working (not at resume): 09:03 (`hci0: Opcode 0x0c03 failed: -110`, then off
+  USB 13 s later) and 09:54 (off USB with no warning, while Chromium held a discovery). There were
+  no link drops without an adapter crash. The issue text below reflects this. Watch it for a few
+  more days before posting: if crashes keep coming with no scan running, the crash is a separate bug.
 - The same bug is in plain Debian 12. If Purism prefers to follow Debian here, the same text
   works as a Debian bug against `src:linux`; drop the PureBoot/DKMS lines.
 
@@ -21,7 +27,7 @@ Before posting:
 
 ## Issue
 
-**Title:** Librem 14: Bluetooth LE devices drop every few seconds while an app scans on kernel 6.1; fixed in linux-image-6.12-amd64
+**Title:** Librem 14: Bluetooth LE devices drop every few seconds while an app scans on kernel 6.1; linux-image-6.12-amd64 fixes the drops
 
 ```markdown
 **Hardware:** Librem 14, stock Atheros AR9462 Wi-Fi/Bluetooth card (Bluetooth: AR3012, USB `04ca:300d`), PureBoot 30.1
@@ -51,6 +57,7 @@ Mainline removed the restart loop in v6.8 with commit 78db544b5d27 ("Bluetooth: 
 | 6.1, same filtered scan with the quirk cleared via debugfs | 120 s | 0 |
 | 6.1, Chrome sign-in tab, quirk cleared via debugfs | 6 min | 0 |
 | **6.12.117-1~deb12u1, Chrome sign-in tab, default settings** | **6 min** | **0** |
+| 6.12.117-1~deb12u1, Chromium holding a discovery, normal use | 17 min | 0 link drops, 1 adapter crash |
 
 Clearing the quirk on 6.1 (temporary, as root, until reboot or adapter reset):
 
@@ -64,7 +71,9 @@ Install the 6.12 kernel that crimson-security already ships:
 
     sudo apt install linux-image-6.12-amd64 linux-headers-6.12-amd64
 
-On this Librem 14 it has run for several days without problems. `librem-ec-acpi-dkms` builds for it, and PureBoot only asks to re-sign `/boot` once.
+`librem-ec-acpi-dkms` builds for it, and PureBoot only asks to re-sign `/boot` once.
+
+6.12 fixes the frequent link drops, but not the rarer adapter crash. Over three days on 6.12, the adapter still dropped off USB and reloaded its firmware twice while in use (`hci0: Opcode 0x0c03 failed: -110` before one of them). One of the two happened while Chromium held a discovery. Each crash freezes the mouse for about 8 seconds. That looks like a separate AR3012 firmware or `btusb` problem and is not part of this request.
 
 ## Request
 
