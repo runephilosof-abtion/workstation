@@ -3,6 +3,13 @@
 Tracker: https://source.puri.sm/pureos/tasking/-/issues (tracker.pureos.net redirects here)
 Checked 2026-12-09: no existing issue there or on forums.puri.sm for this bug.
 
+Why Tasking: its README is for work that does not fit another repository, e.g. archive
+maintenance and forking packages whose repo doesn't exist yet. PureOS has no repository for the
+x86 kernel: it ships Debian's kernel packages unchanged (Maintainer: Debian Kernel Team, versions
+`~deb12uN`). Changing the default kernel means forking or overriding the `linux-signed-amd64`
+metapackage in the archive, which is the kind of work Tasking covers. A backport to 6.1 is not
+something PureOS would do; that belongs with Debian or the 6.1 stable maintainers.
+
 Before posting:
 - New issues need a source.puri.sm account; registration may need manual approval.
 - Chromium from PureOS was not tested, only Google Chrome. Chromium uses the same
@@ -61,9 +68,10 @@ On this Librem 14 it has run for several days without problems. `librem-ec-acpi-
 
 ## Request
 
-Every Librem 14 with the stock wireless card has this adapter, and many users will have Chrome or Chromium open. Could PureOS do one of these?
+Every Librem 14 with the stock wireless card has this adapter, and many users will have Chrome or Chromium open. Since crimson already carries Debian's 6.12 kernel, could PureOS either:
 
-1. Make 6.12 the default kernel on Crimson, or at least on Librem 14 installs (e.g. through a Librem-specific metapackage).
-2. Carry a backport of 78db544b5d27, or an equivalent minimal fix, in the 6.1 kernel.
-3. At least document `linux-image-6.12-amd64` as the fix for Bluetooth drops on the Librem 14.
+1. make 6.12 the default kernel on Crimson, or at least on Librem 14 installs (e.g. by pointing `linux-image-amd64` at 6.12 in the archive, or through a Librem-specific metapackage), or
+2. at least document `linux-image-6.12-amd64` as the fix for Bluetooth drops on the Librem 14?
+
+A backport of 78db544b5d27 to 6.1 would also fix it, but that would have to come from Debian or the 6.1 stable series.
 ```
