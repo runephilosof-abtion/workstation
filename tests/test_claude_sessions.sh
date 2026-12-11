@@ -353,6 +353,18 @@ assert_contains "says how much there is" "$LOG" "3 sessions in 2 windows"
 assert_eq "opens the windows" 2 "$(windows_opened)"
 teardown
 
+echo "offer: clicking the notification itself opens the windows"
+setup
+three_sessions_in_two_windows
+"$SCRIPT" snapshot
+crash
+STUB_NOTIFY_ACTION=default "$SCRIPT" offer
+LOG=$(cat "$STUB_LOG")
+assert_contains "offers a default action" "$LOG" "--action=default=Restore"
+assert_contains "says how to restore later" "$LOG" "claude-sessions restore"
+assert_eq "opens the windows" 2 "$(windows_opened)"
+teardown
+
 echo "offer: a dismissed notification opens nothing, and is not shown again"
 setup
 three_sessions_in_two_windows

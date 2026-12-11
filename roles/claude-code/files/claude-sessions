@@ -527,7 +527,12 @@ def cmd_list(_args):
 
 
 def notify(summary, body):
-    """Show a notification with a Restore button; True when it was pressed."""
+    """Show a notification with a Restore button; True when it, or the
+    notification itself, was clicked.
+
+    GNOME Shell sends a click on the notification's body as the "default"
+    action; without one it only closes the notification.
+    """
     for _ in range(5):
         try:
             result = subprocess.run(
@@ -535,6 +540,7 @@ def notify(summary, body):
                     "notify-send",
                     "--app-name=Claude Code",
                     "--icon=utilities-terminal",
+                    "--action=default=Restore",
                     "--action=restore=Restore",
                     summary,
                     body,
@@ -545,7 +551,7 @@ def notify(summary, body):
         except OSError:
             return False
         if result.returncode == 0:
-            return result.stdout.strip() == "restore"
+            return result.stdout.strip() in ("default", "restore")
         # At login the notification service may not be up yet.
         time.sleep(3)
     return False
@@ -566,7 +572,8 @@ def cmd_offer(_args):
         return 0
     if notify(
         "Restore Claude sessions?",
-        f"{counts(windows)} were open on {when(snapshot)}.",
+        f"{counts(windows)} were open on {when(snapshot)}.\n"
+        "Later: claude-sessions restore",
     ):
         # They may have reopened some by hand while the notification waited.
         windows, _ = restorable(snapshot)

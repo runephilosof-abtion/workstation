@@ -286,8 +286,8 @@ them back the way a browser restores its tabs:
 - A systemd user timer runs `claude-sessions snapshot` every minute. It records
   each interactive session running in gnome-terminal and which window and tab
   it is in, under `~/.local/state/claude-sessions/`.
-- At the next login a notification offers to restore them; **Restore** opens
-  the same windows with the same tabs, each running `claude --resume <id>` in
+- At the next login a notification offers to restore them; **Restore**, or a
+  click on the notification itself, opens the same windows with the same tabs, each running `claude --resume <id>` in
   the directory the session was started in. It is offered once per snapshot.
 - `claude-sessions restore` does the same from a terminal at any time (it
   lists what it will open and asks first; `--yes` skips the question).
